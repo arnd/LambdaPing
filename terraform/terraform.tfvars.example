@@ -1,0 +1,45 @@
+# Example Terraform variables configuration
+# Copy this file to terraform.tfvars and customize for your environment
+
+aws_region = "us-east-1"
+
+# DynamoDB Configuration
+dynamodb_table_name = "LambdaPingRegistry"
+
+# Lambda Configuration
+lambda_function_name = "LambdaPing"
+lambda_timeout       = 60
+lambda_memory_size   = 256
+
+# VPC Configuration - Example for single VPC deployment
+vpc_id              = "vpc-0123456789abcdef0"
+subnet_ids          = ["subnet-0123456789abcdef0", "subnet-0123456789abcdef1"]
+vpc_cidr_block      = "10.0.0.0/16"
+create_security_group = true
+
+# VPC Configuration - Example for multi-VPC deployment with peering
+# peer_vpc_cidr_blocks = ["10.1.0.0/16", "10.2.0.0/16"]
+
+# UDP Communication Settings
+udp_port_base   = 9000
+timeout_seconds = 5
+ping_count      = 3
+
+# Service Discovery Settings
+registration_ttl_minutes = 10
+
+# CloudWatch Logs
+log_retention_days = 7
+
+# EventBridge Scheduler Configuration
+enable_scheduler      = true
+schedule_expression   = "rate(5 minutes)"
+lambda_instance_count = 2
+
+# Tags
+tags = {
+  Project     = "LambdaPing"
+  Environment = "production"
+  ManagedBy   = "Terraform"
+  CostCenter  = "Engineering"
+}
