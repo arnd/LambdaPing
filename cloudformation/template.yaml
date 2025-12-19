@@ -1,0 +1,354 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Serverless network latency measurement and connectivity tool with UDP hole punching'
+
+Parameters:
+  DynamoDBTableName:
+    Type: String
+    Default: LambdaPingRegistry
+    Description: Name of the DynamoDB table for service discovery
+  
+  LambdaFunctionName:
+    Type: String
+    Default: LambdaPing
+    Description: Name of the Lambda function
+  
+  VpcId:
+    Type: String
+    Default: ''
+    Description: VPC ID for Lambda deployment (leave empty for non-VPC deployment)
+  
+  SubnetIds:
+    Type: CommaDelimitedList
+    Default: ''
+    Description: Comma-separated list of subnet IDs for Lambda deployment
+  
+  VpcCidrBlock:
+    Type: String
+    Default: '10.0.0.0/16'
+    Description: CIDR block of the VPC for security group rules
+  
+  PeerVpcCidrBlocks:
+    Type: CommaDelimitedList
+    Default: ''
+    Description: Comma-separated list of CIDR blocks for peered VPCs
+  
+  UdpPortBase:
+    Type: Number
+    Default: 9000
+    Description: Base UDP port for peer-to-peer communication
+  
+  TimeoutSeconds:
+    Type: Number
+    Default: 5
+    Description: Timeout for UDP communication in seconds
+  
+  PingCount:
+    Type: Number
+    Default: 3
+    Description: Number of ping packets to send for latency measurement
+  
+  RegistrationTTLMinutes:
+    Type: Number
+    Default: 10
+    Description: TTL for instance registrations in minutes
+  
+  LambdaTimeout:
+    Type: Number
+    Default: 60
+    Description: Lambda function timeout in seconds
+  
+  LambdaMemorySize:
+    Type: Number
+    Default: 256
+    Description: Lambda function memory size in MB
+  
+  LogRetentionDays:
+    Type: Number
+    Default: 7
+    Description: CloudWatch log retention period in days
+    AllowedValues: [1, 3, 5, 7, 14, 30, 60, 90, 120, 150, 180, 365, 400, 545, 731, 1827, 3653]
+  
+  ScheduleExpression:
+    Type: String
+    Default: 'rate(5 minutes)'
+    Description: Schedule expression for EventBridge Scheduler
+  
+  LambdaInstanceCount:
+    Type: Number
+    Default: 2
+    Description: Number of Lambda instances to invoke simultaneously
+    MinValue: 1
+    MaxValue: 10
+  
+  Environment:
+    Type: String
+    Default: dev
+    Description: Environment name
+    AllowedValues: [dev, staging, production]
+
+Conditions:
+  HasVpcConfig: !Not [!Equals [!Ref VpcId, '']]
+  HasPeerVpcs: !Not [!Equals [!Join ['', !Ref PeerVpcCidrBlocks], '']]
+
+Resources:
+  # DynamoDB table for service discovery registry
+  LambdaPingRegistry:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Ref DynamoDBTableName
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: instance_id
+          AttributeType: S
+        - AttributeName: timestamp
+          AttributeType: S
+        - AttributeName: vpc_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: instance_id
+          KeyType: HASH
+        - AttributeName: timestamp
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: VpcIndex
+          KeySchema:
+            - AttributeName: vpc_id
+              KeyType: HASH
+            - AttributeName: timestamp
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      Tags:
+        - Key: Name
+          Value: !Ref DynamoDBTableName
+        - Key: Project
+          Value: LambdaPing
+        - Key: Environment
+          Value: !Ref Environment
+  
+  # Security group for Lambda function
+  LambdaPingSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: HasVpcConfig
+    Properties:
+      GroupName: !Sub '${LambdaFunctionName}-sg'
+      GroupDescription: Security group for Lambda Ping function
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+          Description: Allow all outbound traffic
+      SecurityGroupIngress:
+        - IpProtocol: udp
+          FromPort: !Ref UdpPortBase
+          ToPort: !Sub '${UdpPortBase}'
+          CidrIp: !Ref VpcCidrBlock
+          Description: Allow UDP traffic from VPC
+      Tags:
+        - Key: Name
+          Value: !Sub '${LambdaFunctionName}-sg'
+        - Key: Project
+          Value: LambdaPing
+        - Key: Environment
+          Value: !Ref Environment
+  
+  # IAM role for Lambda function
+  LambdaPingRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${LambdaFunctionName}-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+        - !If
+          - HasVpcConfig
+          - arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole
+          - !Ref AWS::NoValue
+      Policies:
+        - PolicyName: DynamoDBAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:GetItem
+                  - dynamodb:Scan
+                  - dynamodb:Query
+                  - dynamodb:UpdateItem
+                Resource:
+                  - !GetAtt LambdaPingRegistry.Arn
+                  - !Sub '${LambdaPingRegistry.Arn}/index/*'
+        - PolicyName: EC2NetworkAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ec2:DescribeNetworkInterfaces
+                Resource: '*'
+      Tags:
+        - Key: Project
+          Value: LambdaPing
+        - Key: Environment
+          Value: !Ref Environment
+  
+  # CloudWatch Log Group
+  LambdaPingLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${LambdaFunctionName}'
+      RetentionInDays: !Ref LogRetentionDays
+  
+  # Lambda function
+  LambdaPingFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Ref LambdaFunctionName
+      Runtime: python3.11
+      Handler: lambda_function.lambda_handler
+      Role: !GetAtt LambdaPingRole.Arn
+      Timeout: !Ref LambdaTimeout
+      MemorySize: !Ref LambdaMemorySize
+      Code:
+        ZipFile: |
+          # Placeholder - Deploy actual code from lambda_function.py
+          def lambda_handler(event, context):
+              return {'statusCode': 200, 'body': 'Please deploy actual code'}
+      Environment:
+        Variables:
+          DYNAMODB_TABLE_NAME: !Ref DynamoDBTableName
+          UDP_PORT_BASE: !Ref UdpPortBase
+          TIMEOUT_SECONDS: !Ref TimeoutSeconds
+          PING_COUNT: !Ref PingCount
+          REGISTRATION_TTL_MINUTES: !Ref RegistrationTTLMinutes
+          VPC_ID: !Ref VpcId
+      VpcConfig:
+        !If
+          - HasVpcConfig
+          - SubnetIds: !Ref SubnetIds
+            SecurityGroupIds:
+              - !Ref LambdaPingSecurityGroup
+          - !Ref AWS::NoValue
+      Tags:
+        - Key: Name
+          Value: !Ref LambdaFunctionName
+        - Key: Project
+          Value: LambdaPing
+        - Key: Environment
+          Value: !Ref Environment
+  
+  # IAM role for EventBridge Scheduler
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${LambdaFunctionName}-scheduler-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: InvokeLambda
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - lambda:InvokeFunction
+                Resource: !GetAtt LambdaPingFunction.Arn
+      Tags:
+        - Key: Project
+          Value: LambdaPing
+        - Key: Environment
+          Value: !Ref Environment
+  
+  # EventBridge Scheduler - Instance 1
+  LambdaPingSchedule1:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub '${LambdaFunctionName}-schedule-1'
+      ScheduleExpression: !Ref ScheduleExpression
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      Target:
+        Arn: !GetAtt LambdaPingFunction.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: !Sub |
+          {"instance_number": 1}
+  
+  # EventBridge Scheduler - Instance 2
+  LambdaPingSchedule2:
+    Type: AWS::Scheduler::Schedule
+    Condition: HasVpcConfig
+    Properties:
+      Name: !Sub '${LambdaFunctionName}-schedule-2'
+      ScheduleExpression: !Ref ScheduleExpression
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      Target:
+        Arn: !GetAtt LambdaPingFunction.Arn
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: !Sub |
+          {"instance_number": 2}
+
+Outputs:
+  DynamoDBTableName:
+    Description: Name of the DynamoDB table
+    Value: !Ref LambdaPingRegistry
+    Export:
+      Name: !Sub '${AWS::StackName}-TableName'
+  
+  DynamoDBTableArn:
+    Description: ARN of the DynamoDB table
+    Value: !GetAtt LambdaPingRegistry.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-TableArn'
+  
+  LambdaFunctionName:
+    Description: Name of the Lambda function
+    Value: !Ref LambdaPingFunction
+    Export:
+      Name: !Sub '${AWS::StackName}-FunctionName'
+  
+  LambdaFunctionArn:
+    Description: ARN of the Lambda function
+    Value: !GetAtt LambdaPingFunction.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-FunctionArn'
+  
+  LambdaRoleArn:
+    Description: ARN of the Lambda IAM role
+    Value: !GetAtt LambdaPingRole.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-RoleArn'
+  
+  SecurityGroupId:
+    Description: ID of the security group created for Lambda
+    Condition: HasVpcConfig
+    Value: !Ref LambdaPingSecurityGroup
+    Export:
+      Name: !Sub '${AWS::StackName}-SecurityGroupId'
+  
+  CloudWatchLogGroup:
+    Description: CloudWatch log group name
+    Value: !Ref LambdaPingLogGroup
+    Export:
+      Name: !Sub '${AWS::StackName}-LogGroup'
+  
+  SchedulerRoleArn:
+    Description: ARN of the EventBridge Scheduler IAM role
+    Value: !GetAtt SchedulerRole.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-SchedulerRoleArn'

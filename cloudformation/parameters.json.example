@@ -1,0 +1,66 @@
+[
+  {
+    "ParameterKey": "DynamoDBTableName",
+    "ParameterValue": "LambdaPingRegistry"
+  },
+  {
+    "ParameterKey": "LambdaFunctionName",
+    "ParameterValue": "LambdaPing"
+  },
+  {
+    "ParameterKey": "VpcId",
+    "ParameterValue": "vpc-0123456789abcdef0"
+  },
+  {
+    "ParameterKey": "SubnetIds",
+    "ParameterValue": "subnet-0123456789abcdef0,subnet-0123456789abcdef1"
+  },
+  {
+    "ParameterKey": "VpcCidrBlock",
+    "ParameterValue": "10.0.0.0/16"
+  },
+  {
+    "ParameterKey": "PeerVpcCidrBlocks",
+    "ParameterValue": ""
+  },
+  {
+    "ParameterKey": "UdpPortBase",
+    "ParameterValue": "9000"
+  },
+  {
+    "ParameterKey": "TimeoutSeconds",
+    "ParameterValue": "5"
+  },
+  {
+    "ParameterKey": "PingCount",
+    "ParameterValue": "3"
+  },
+  {
+    "ParameterKey": "RegistrationTTLMinutes",
+    "ParameterValue": "10"
+  },
+  {
+    "ParameterKey": "LambdaTimeout",
+    "ParameterValue": "60"
+  },
+  {
+    "ParameterKey": "LambdaMemorySize",
+    "ParameterValue": "256"
+  },
+  {
+    "ParameterKey": "LogRetentionDays",
+    "ParameterValue": "7"
+  },
+  {
+    "ParameterKey": "ScheduleExpression",
+    "ParameterValue": "rate(5 minutes)"
+  },
+  {
+    "ParameterKey": "LambdaInstanceCount",
+    "ParameterValue": "2"
+  },
+  {
+    "ParameterKey": "Environment",
+    "ParameterValue": "dev"
+  }
+]

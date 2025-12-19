@@ -1,0 +1,27 @@
+LambdaPing/
+├── README.md                          # Main documentation
+├── .gitignore                         # Git ignore patterns
+├── lambda_function.py                 # Lambda function implementation
+├── requirements.txt                   # Python dependencies
+│
+├── terraform/                         # Terraform infrastructure
+│   ├── main.tf                        # Main Terraform configuration
+│   ├── variables.tf                   # Input variables
+│   ├── outputs.tf                     # Output values
+│   └── terraform.tfvars.example       # Example configuration
+│
+├── cloudformation/                    # CloudFormation infrastructure
+│   ├── template.yaml                  # CloudFormation template
+│   └── parameters.json.example        # Example parameters
+│
+├── scripts/                           # Deployment and utility scripts
+│   ├── deploy_terraform.sh            # Terraform deployment script
+│   ├── deploy_cloudformation.sh       # CloudFormation deployment script
+│   ├── update_lambda.sh               # Update Lambda code
+│   ├── query_results.sh               # Query latency results
+│   └── test_local.py                  # Local testing script
+│
+└── docs/                              # Additional documentation
+    ├── quickstart.md                  # Quick start guide
+    ├── multi-vpc-deployment.md        # Multi-VPC setup guide
+    └── troubleshooting.md             # Troubleshooting guide
